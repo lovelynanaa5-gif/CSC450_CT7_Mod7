@@ -1,0 +1,67 @@
+// PortfolioPart1_Concurrency.cpp
+// Two-thread counter demo: thread A counts up to 20, then thread B counts down to 0.
+// Demonstrates basic concurrency, ordering with condition_variable, and safe console output.
+
+#include <iostream>
+#include <thread>
+#include <mutex>
+#include <condition_variable>
+#include <chrono>
+
+using namespace std;
+
+mutex cout_mtx;              // protect console prints from interleaving
+mutex gate_mtx;              // for condition variable
+condition_variable gate_cv;  // signals when the "up" thread reaches 20
+bool ready = false;          // shared flag guarded by gate_mtx
+
+void count_up_to_20() {
+    for (int i = 0; i <= 20; ++i) {
+        {
+            lock_guard<mutex> lk(cout_mtx);
+            cout << "Up:   " << i << endl;
+        }
+        this_thread::sleep_for(chrono::milliseconds(60)); // slow down so output is readable
+    }
+
+    // Notify the down thread it can start
+    {
+        lock_guard<mutex> lk(gate_mtx);
+        ready = true;
+    }
+    gate_cv.notify_one();
+}
+
+void count_down_to_0() {
+    // Wait until the other thread reaches 20
+    unique_lock<mutex> lk(gate_mtx);
+    gate_cv.wait(lk, [] { return ready; });
+    lk.unlock();
+
+    for (int i = 20; i >= 0; --i) {
+        {
+            lock_guard<mutex> lk2(cout_mtx);
+            cout << "Down: " << i << endl;
+        }
+        this_thread::sleep_for(chrono::milliseconds(60));
+    }
+}
+
+int main() {
+    {
+        lock_guard<mutex> lk(cout_mtx);
+        cout << "Starting two-thread counter demo..." << endl;
+    }
+
+    thread t1(count_up_to_20);
+    thread t2(count_down_to_0);
+
+    t1.join();
+    t2.join();
+
+    {
+        lock_guard<mutex> lk(cout_mtx);
+        cout << "Both counters complete." << endl;
+    }
+    return 0;
+}
